@@ -70,8 +70,8 @@ final class GeminiLiveTranslateClient: NSObject, URLSessionWebSocketDelegate {
             "inputAudioTranscription": [:],
             "outputAudioTranscription": [:],
             "contextWindowCompression": [
-                "triggerTokens": "0",
-                "slidingWindow": ["targetTokens": "0"]
+                "triggerTokens": "8000",
+                "slidingWindow": ["targetTokens": "4000"]
             ]
         ]
         if !instruction.isEmpty {
