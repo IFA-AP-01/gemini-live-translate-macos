@@ -10,11 +10,49 @@ that publishes releases, under the account `livebuddy`. Back it up: without it, 
 Do not create a new key. To publish from another Mac, export the key with Sparkle's `generate_keys --account livebuddy -x FILE`,
 import it there with `-f FILE`, then delete the file. Never commit it.
 
+## One-time setup on the release Mac
+
+1. Install the tools: `brew install create-dmg gh`, then `gh auth login`.
+2. Have the `Developer ID Application` certificate of team `43W6X55RFR` in the login Keychain.
+3. Save the notarization login in the Keychain as `livebuddy`. It needs an App Store Connect API key of the same team
+   (App Store Connect > Users and Access > Integrations): the `.p8` file, its Key ID and the Issuer ID.
+
+   ```bash
+   xcrun notarytool store-credentials livebuddy --key AuthKey_XXXX.p8 --key-id KEY_ID --issuer ISSUER_ID
+   ```
+
+   Never commit the `.p8` file. To use another saved profile, set `NOTARY_PROFILE`.
+
 ## Each release
 
 1. Raise `MARKETING_VERSION`, and **always raise `CURRENT_PROJECT_VERSION`**: Sparkle compares the build number.
-2. Archive, export with Developer ID, and create a notarized, stapled DMG.
-3. Run `scripts/make-appcast.sh <DMG> <tag>`.
-4. Attach the DMG and `appcast.xml` to the GitHub release. Every latest release needs both, or update checks fail.
+   Commit and push to `main`.
+2. Write the release notes in a Markdown file outside the repository or under `build/`, which git ignores.
+3. Build the release:
 
-Versions up to 1.0.3 have no updater, so their users install the first Sparkle release by hand.
+   ```bash
+   scripts/release.sh build/NOTES.md
+   ```
+
+   It archives, signs, notarizes the app and the DMG, creates `appcast.xml`, and uploads everything as a GitHub draft.
+   Add `--no-upload` to stop before GitHub.
+4. Install the DMG from `build/release/VERSION` and test it.
+5. Publish the draft with the command the script prints.
+
+Every latest release needs both the DMG and `appcast.xml`, or update checks fail. Keep `LiveBuddy.xcarchive` from
+`build/release/VERSION`: it holds the symbols needed to read crash reports.
+
+## Notarizing by hand
+
+`release.sh` already does this. For a single file:
+
+```bash
+xcrun notarytool submit FILE.dmg --keychain-profile livebuddy --wait
+xcrun stapler staple FILE.dmg
+```
+
+If the status is `Invalid`, read the reason with `xcrun notarytool log SUBMISSION_ID --keychain-profile livebuddy`.
+To notarize an app, submit a zip of it, then staple the `.app` itself. `scripts/make-appcast.sh DMG TAG` recreates only
+`appcast.xml`.
+
+Versions up to 1.0.3 have no updater, so their users must install a newer version by hand.

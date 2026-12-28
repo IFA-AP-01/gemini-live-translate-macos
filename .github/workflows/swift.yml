@@ -14,9 +14,13 @@ jobs:
 
     runs-on: macos-latest
 
+    env:
+      # Runners have no signing certificate, so sign ad hoc. Library validation would then reject Sparkle.
+      SIGNING: CODE_SIGN_STYLE=Manual CODE_SIGN_IDENTITY=- DEVELOPMENT_TEAM= ENABLE_HARDENED_RUNTIME=NO
+
     steps:
     - uses: actions/checkout@v4
     - name: Build
-      run: xcodebuild build -scheme LiveBuddy -destination 'platform=macOS'
+      run: xcodebuild build -scheme LiveBuddy -destination 'platform=macOS' $SIGNING
     - name: Run tests
-      run: xcodebuild test -scheme LiveBuddy -destination 'platform=macOS'
+      run: xcodebuild test -scheme LiveBuddy -destination 'platform=macOS' $SIGNING
