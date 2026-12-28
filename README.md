@@ -1,6 +1,6 @@
 # Live Translate Buddy
 
-LiveBuddy is a modern, native macOS application designed to provide real-time audio translation and captioning. It captures system/app audio (using macOS's native **ScreenCaptureKit**) and/or microphone input, streams the downsampled audio to the **Google Gemini Live API** over a bidirectional WebSocket, and displays live subtitles in a floating HUD overlay. It also plays back the translated speech returned by the Gemini model in real time.
+LiveBuddy is a modern, native macOS application designed to provide real-time audio translation and captioning. It captures system/app audio (using macOS's native **ScreenCaptureKit**) and/or microphone input, streams the downsampled audio to the **Google Gemini Live API** over a bidirectional WebSocket, and displays live subtitles in a floating HUD overlay. It also plays back the translated speech returned by the Gemini model in real time, or shows captions in the original language when a transcription model is selected.
 
 https://github.com/user-attachments/assets/a5f94b11-80bf-4043-bbfc-63426b781863
 
@@ -8,7 +8,11 @@ https://github.com/user-attachments/assets/a5f94b11-80bf-4043-bbfc-63426b781863
 
 ## Key Features
 
-- **Real-time Speech-to-Speech & Speech-to-Text Translation**: Leverages Google Gemini's live translation capability (`models/gemini-3.5-live-translate-preview`) via low-latency bidirectional WebSockets.
+- **Real-time Speech-to-Speech & Speech-to-Text Translation**: Leverages Google Gemini's live translation capability via low-latency bidirectional WebSockets.
+- **Choice of Gemini Models**: Translate with Gemini 4 or 3.5, or transcribe without translation. See [Models](#models).
+- **Long Sessions**: Reopens the Gemini session when it reaches its time limit, without stopping capture.
+- **Permissions Check**: Settings > Permissions shows what is allowed and requests what is missing. Pressing Start without the needed access opens this page.
+- **App Updates**: Built on [Sparkle](https://sparkle-project.org), with a Settings > Updates page. The updater stays off in builds without a signing key; see [docs/release.md](docs/release.md).
 - **Dual-Source Audio Capture**:
   - **Screen Audio**: Captures system/app output audio directly.
   - **Microphone**: Captures local voice input.
@@ -28,6 +32,21 @@ https://github.com/user-attachments/assets/a5f94b11-80bf-4043-bbfc-63426b781863
   - Detailed statistics: Duration, line count, word count, audio source, and translation language.
   - Search transcript contents or copy full transcripts/individual lines directly to the clipboard.
 - **Diagnostics & Runtime Logs**: Embedded log view monitoring connection status, audio capture format detection, and WebSocket status in real time.
+
+---
+
+## Models
+
+Choose the model in **Settings > API Provider**.
+
+| Model                                 | Model ID                            | Captions          | Spoken audio |
+| :------------------------------------ | :---------------------------------- | :---------------- | :----------- |
+| Gemini 3.5 Live Translate (default)   | `gemini-3.5-live-translate-preview` | Translated        | Yes          |
+| Gemini 4 Live Translate               | `gemini-4-live-translate`           | Translated        | Yes          |
+| Gemini Transcribe Live 1              | `gemini-transcribe-live-1`          | Original language | No           |
+
+- Gemini 4 supports fewer target languages. Settings shows a warning when the selected one is not supported.
+- With Transcribe, the target language, echo and volume controls are hidden because they do not apply.
 
 ---
 
@@ -65,6 +84,8 @@ LiveBuddy uses a modular architecture combining modern macOS system APIs and Web
 
 - **`GeminiLiveTranslateClient`**: Manages the bidirectional `URLSessionWebSocketTask` session communicating with `wss://generativelanguage.googleapis.com/ws/google.ai.generativelanguage.v1beta.GenerativeService.BidiGenerateContent`.
 - Supports live system instructions, target language codes, and toggling target language audio echo.
+- **`GeminiModel`** (`Models/`) defines each model's setup message, supported languages, and session renewal time.
+- `AppState` opens a new session when the current one is about to end or drops, while audio capture keeps running.
 
 ### 3. Audio Playback (`Utilities/`)
 
@@ -76,8 +97,8 @@ LiveBuddy uses a modular architecture combining modern macOS system APIs and Web
 
 ### Requirements
 
-- **macOS 13.0+** (ScreenCaptureKit requires Ventura or later).
-- **Xcode 15.0+** to compile the Swift project.
+- **macOS 14.6+**
+- **Xcode 26+** to compile the Swift project. Xcode downloads Sparkle through Swift Package Manager on the first build.
 
 ### Setup Instructions
 
@@ -88,8 +109,9 @@ LiveBuddy uses a modular architecture combining modern macOS system APIs and Web
     - Obtain a Gemini API key from [Google AI Studio](https://aistudio.google.com/).
     - Launch LiveBuddy. On first launch, a setup sheet will prompt you to enter the **Google Gemini API Key**.
 4.  **Permissions**:
-    - **Microphone Access**: When selecting the Microphone audio source, grant permissions when prompted.
-    - **Screen Recording / Audio Capture**: ScreenCaptureKit requires Screen Recording permission on macOS. Make sure to enable this in _System Settings > Privacy & Security > Screen Recording_ for LiveBuddy.
+    Open **Settings > Permissions** and allow what your audio source needs:
+    - **Screen Recording**: needed to capture system audio. macOS may ask you to reopen the app after you allow it.
+    - **Microphone**: needed for the Microphone and combined sources.
 
 ---
 
@@ -100,6 +122,7 @@ The app provides deep customization parameters through **Settings**:
 | Category            | Option                  | Description                                                                              |
 | :------------------ | :---------------------- | :--------------------------------------------------------------------------------------- |
 | **API Provider**    | API Key & System Prompt | Set up your credentials and custom instructions for translation behavior.                |
+| **API Provider**    | Model                   | Choose the Gemini model for translation or transcription.                                |
 | **Translation**     | Translate To            | Choose between dozens of target languages (e.g., Vietnamese, Spanish, French, Japanese). |
 | **Translation**     | Echo target language    | Toggles voice playback of the translated translation output.                             |
 | **Translation**     | Translation volume      | Control or mute the translation playback speaker output.                                 |
@@ -110,8 +133,6 @@ The app provides deep customization parameters through **Settings**:
 
 ---
 
-##
-
-License
+## License
 
 This project is licensed under the MIT License - see the LICENSE file for details.

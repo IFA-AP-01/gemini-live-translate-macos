@@ -3,13 +3,15 @@ import SwiftUI
 enum NavigationItem: Hashable {
     case provider
     case caption
+    case permissions
+    case updates
     case transcripts
     case logs
 }
 
 struct SettingsView: View {
     @EnvironmentObject private var appState: AppState
-    @State private var selectedItem: NavigationItem? = .caption
+    @EnvironmentObject private var updates: UpdateCoordinator
     @State private var selectedTranscript: TranscriptSession?
     @State private var isCheckingToken = false
     @State private var isTokenValid: Bool? = nil
@@ -17,7 +19,7 @@ struct SettingsView: View {
 
     var body: some View {
         NavigationSplitView {
-            List(selection: $selectedItem) {
+            List(selection: $appState.settingsPage) {
                 HStack(spacing: 8) {
                     Image(systemName: "captions.bubble.fill")
                         .font(.system(size: 20, weight: .semibold))
@@ -31,6 +33,7 @@ struct SettingsView: View {
                                 .font(.caption)
                                 .foregroundStyle(.secondary)
                                 .lineLimit(1)
+                                .help(appState.statusMessage)
                         }
                     }
                 }
@@ -43,6 +46,12 @@ struct SettingsView: View {
                     }
                     NavigationLink(value: NavigationItem.provider) {
                         Label("API Provider", systemImage: "network")
+                    }
+                    NavigationLink(value: NavigationItem.permissions) {
+                        Label("Permissions", systemImage: "lock.shield")
+                    }
+                    NavigationLink(value: NavigationItem.updates) {
+                        Label("Updates", systemImage: "arrow.down.circle")
                     }
                 }
                 
@@ -59,11 +68,15 @@ struct SettingsView: View {
             .navigationSplitViewColumnWidth(min: 200, ideal: 220, max: 260)
         } detail: {
             Group {
-                switch selectedItem {
+                switch appState.settingsPage {
                 case .provider, .none:
                     providerForm
                 case .caption:
                     captionForm
+                case .permissions:
+                    PermissionsView(permissions: appState.permissions, audioSource: appState.settings.audioSource)
+                case .updates:
+                    UpdatesView(updates: updates)
                 case .transcripts:
                     TranscriptsView(selectedSession: $selectedTranscript)
                 case .logs:
@@ -73,7 +86,7 @@ struct SettingsView: View {
             .frame(maxWidth: .infinity, maxHeight: .infinity)
             .background(Color(nsColor: .windowBackgroundColor))
             .toolbar {
-                if selectedItem == .transcripts && selectedTranscript != nil {
+                if appState.settingsPage == .transcripts && selectedTranscript != nil {
                     ToolbarItem(placement: .navigation) {
                         Button {
                             withAnimation(.easeInOut(duration: 0.2)) {
@@ -156,12 +169,27 @@ struct SettingsView: View {
                             .foregroundColor(.red)
                     }
                 }
+
+                Section {
+                    Picker("Model", selection: appState.binding(\.model)) {
+                        ForEach(GeminiModel.allCases) { model in
+                            Text(model.title).tag(model)
+                        }
+                    }
+                    .pickerStyle(.menu)
+                } footer: {
+                    Text(appState.settings.model.summary)
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                }
             }
             
-            Section("Translation Prompt") {
-                TextEditor(text: appState.binding(\.userPrompt))
-                    .font(.body)
-                    .frame(minHeight: 92)
+            if appState.settings.model.translates {
+                Section("Translation Prompt") {
+                    TextEditor(text: appState.binding(\.userPrompt))
+                        .font(.body)
+                        .frame(minHeight: 92)
+                }
             }
         }
         .formStyle(.grouped)
@@ -194,31 +222,38 @@ struct SettingsView: View {
                     }
                 }
                 
-                Picker("Translate to", selection: appState.binding(\.targetLanguageCode)) {
-                    ForEach(TranslationLanguage.all) { language in
-                        Text("\(language.name) (\(language.id))").tag(language.id)
+                if appState.settings.model.translates {
+                    Picker("Translate to", selection: appState.binding(\.targetLanguageCode)) {
+                        ForEach(appState.availableLanguages) { language in
+                            Text("\(language.name) (\(language.id))").tag(language.id)
+                        }
                     }
-                }
-                Toggle("Echo target language", isOn: appState.binding(\.echoTargetLanguage))
+                    if !appState.isTargetLanguageSupported {
+                        Label("\(appState.settings.model.title) does not support this language.", systemImage: "exclamationmark.triangle.fill")
+                            .font(.caption)
+                            .foregroundStyle(.orange)
+                    }
+                    Toggle("Echo target language", isOn: appState.binding(\.echoTargetLanguage))
                 
-                HStack {
-                    Text("Translation volume")
-                    Spacer()
-                    Button {
-                        appState.updateSetting(\.audioPlayerMuted, to: !appState.settings.audioPlayerMuted)
-                    } label: {
-                        Image(systemName: appState.settings.audioPlayerMuted || appState.settings.audioPlayerVolume == 0 ? "speaker.slash.fill" : (appState.settings.audioPlayerVolume < 0.5 ? "speaker.wave.1.fill" : "speaker.wave.2.fill"))
-                            .frame(width: 20)
+                    HStack {
+                        Text("Translation volume")
+                        Spacer()
+                        Button {
+                            appState.updateSetting(\.audioPlayerMuted, to: !appState.settings.audioPlayerMuted)
+                        } label: {
+                            Image(systemName: appState.settings.audioPlayerMuted || appState.settings.audioPlayerVolume == 0 ? "speaker.slash.fill" : (appState.settings.audioPlayerVolume < 0.5 ? "speaker.wave.1.fill" : "speaker.wave.2.fill"))
+                                .frame(width: 20)
+                        }
+                        .buttonStyle(.plain)
+                    
+                        Slider(value: appState.binding(\.audioPlayerVolume), in: 0...1)
+                            .disabled(appState.settings.audioPlayerMuted)
+                            .frame(width: 100)
+                    
+                        Text("\(Int(appState.settings.audioPlayerVolume * 100))%")
+                            .monospacedDigit()
+                            .frame(width: 42, alignment: .trailing)
                     }
-                    .buttonStyle(.plain)
-                    
-                    Slider(value: appState.binding(\.audioPlayerVolume), in: 0...1)
-                        .disabled(appState.settings.audioPlayerMuted)
-                        .frame(width: 100)
-                    
-                    Text("\(Int(appState.settings.audioPlayerVolume * 100))%")
-                        .monospacedDigit()
-                        .frame(width: 42, alignment: .trailing)
                 }
             }
 
@@ -408,6 +443,9 @@ struct ProviderSetupSheet: View {
                 
                 Button("Get Started") {
                     appState.showSetupSheet = false
+                    if !appState.permissions.isGranted(for: appState.settings.audioSource) {
+                        appState.settingsPage = .permissions
+                    }
                     if appState.isProviderConfigured {
                         NotificationCenter.default.post(name: .showCaptionWindow, object: nil)
                     }
@@ -426,4 +464,5 @@ struct ProviderSetupSheet: View {
 #Preview {
     SettingsView()
         .environmentObject(AppState())
+        .environmentObject(UpdateCoordinator())
 }

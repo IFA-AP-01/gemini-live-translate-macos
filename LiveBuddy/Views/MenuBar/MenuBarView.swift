@@ -1,7 +1,6 @@
 import SwiftUI
 
 struct MenuBarView: View {
-    @Environment(\.openWindow) private var openWindow
     @EnvironmentObject private var appState: AppState
 
     var body: some View {
@@ -31,8 +30,7 @@ struct MenuBarView: View {
                     .help("Show Caption Window")
                     
                     Button {
-                        openWindow(id: "settings")
-                        NSApp.activate(ignoringOtherApps: true)
+                        appState.openSettingsWindow()
                     } label: {
                         Image(systemName: "gearshape")
                             .font(.title3)
@@ -75,41 +73,30 @@ struct MenuBarView: View {
                         }
                     }
                     
-                    Picker("Translate to", selection: appState.binding(\.targetLanguageCode)) {
-                        ForEach(TranslationLanguage.all) { language in
-                            Text(language.name).tag(language.id)
+                    Picker("Model", selection: appState.binding(\.model)) {
+                        ForEach(GeminiModel.allCases) { model in
+                            Text(model.title).tag(model)
                         }
                     }
                     
-                    Toggle("Echo target language", isOn: appState.binding(\.echoTargetLanguage))
-                }
-                
-                Divider()
-                
-                // Volume
-                VStack(alignment: .leading, spacing: 6) {
-                    HStack {
-                        Text("Captured audio playback volume")
-                        Spacer()
-                        Text("\(Int(appState.settings.audioPlayerVolume * 100))%")
-                            .monospacedDigit()
-                            .foregroundStyle(.secondary)
-                    }
-                    HStack {
-                        Button {
-                            appState.updateSetting(\.audioPlayerMuted, to: !appState.settings.audioPlayerMuted)
-                        } label: {
-                            Image(systemName: appState.settings.audioPlayerMuted || appState.settings.audioPlayerVolume == 0 ? "speaker.slash.fill" : (appState.settings.audioPlayerVolume < 0.5 ? "speaker.wave.1.fill" : "speaker.wave.2.fill"))
+                    if appState.settings.model.translates {
+                        Picker("Translate to", selection: appState.binding(\.targetLanguageCode)) {
+                            ForEach(appState.availableLanguages) { language in
+                                Text(language.name).tag(language.id)
+                            }
                         }
-                        .buttonStyle(.plain)
-                        .help(appState.settings.audioPlayerMuted ? "Unmute Audio" : "Mute Audio")
                         
-                        Slider(value: appState.binding(\.audioPlayerVolume), in: 0...1)
-                            .disabled(appState.settings.audioPlayerMuted)
+                        Toggle("Echo target language", isOn: appState.binding(\.echoTargetLanguage))
                     }
                 }
                 
                 Divider()
+                
+                if appState.settings.model.translates {
+                    volumeSection
+                    
+                    Divider()
+                }
                 
                 // Subtitle Styles
                 VStack(alignment: .leading, spacing: 12) {
@@ -192,7 +179,30 @@ struct MenuBarView: View {
         .tint(.white)
         .onAppear {
             appState.refreshAvailableMicrophones()
-            appState.openWindowAction = openWindow
+        }
+    }
+
+    private var volumeSection: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            HStack {
+                Text("Captured audio playback volume")
+                Spacer()
+                Text("\(Int(appState.settings.audioPlayerVolume * 100))%")
+                    .monospacedDigit()
+                    .foregroundStyle(.secondary)
+            }
+            HStack {
+                Button {
+                    appState.updateSetting(\.audioPlayerMuted, to: !appState.settings.audioPlayerMuted)
+                } label: {
+                    Image(systemName: appState.settings.audioPlayerMuted || appState.settings.audioPlayerVolume == 0 ? "speaker.slash.fill" : (appState.settings.audioPlayerVolume < 0.5 ? "speaker.wave.1.fill" : "speaker.wave.2.fill"))
+                }
+                .buttonStyle(.plain)
+                .help(appState.settings.audioPlayerMuted ? "Unmute Audio" : "Mute Audio")
+                
+                Slider(value: appState.binding(\.audioPlayerVolume), in: 0...1)
+                    .disabled(appState.settings.audioPlayerMuted)
+            }
         }
     }
 }

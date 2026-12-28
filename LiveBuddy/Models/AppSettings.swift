@@ -210,6 +210,7 @@ import SwiftUI
 
 struct AppSettings: Codable, Equatable {
     var activeProvider: AIProvider = .gemini
+    var model: GeminiModel = .liveTranslate35
     var apiKey = ""
     var targetLanguageCode: String = {
         let code = Locale.current.language.languageCode?.identifier ?? "vi"
@@ -236,12 +237,42 @@ struct AppSettings: Codable, Equatable {
 
     func requiresSessionRestart(comparedTo other: AppSettings) -> Bool {
         activeProvider != other.activeProvider
+            || model != other.model
             || apiKey != other.apiKey
             || targetLanguageCode != other.targetLanguageCode
             || userPrompt != other.userPrompt
             || audioSource != other.audioSource
             || echoTargetLanguage != other.echoTargetLanguage
             || selectedMicrophoneDeviceUID != other.selectedMicrophoneDeviceUID
+    }
+}
+
+extension AppSettings {
+    /// Missing or unknown values fall back to their defaults, so settings written by another version still load.
+    init(from decoder: Decoder) throws {
+        self.init()
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        func load<Value: Decodable>(_ key: CodingKeys, into value: inout Value) {
+            if let decoded = try? container.decode(Value.self, forKey: key) { value = decoded }
+        }
+        load(.activeProvider, into: &activeProvider)
+        load(.model, into: &model)
+        load(.apiKey, into: &apiKey)
+        load(.targetLanguageCode, into: &targetLanguageCode)
+        load(.userPrompt, into: &userPrompt)
+        load(.audioSource, into: &audioSource)
+        load(.selectedMicrophoneDeviceUID, into: &selectedMicrophoneDeviceUID)
+        load(.backgroundOpacity, into: &backgroundOpacity)
+        load(.echoTargetLanguage, into: &echoTargetLanguage)
+        load(.subtitleScreenFrame, into: &subtitleScreenFrame)
+        load(.audioPlayerVolume, into: &audioPlayerVolume)
+        load(.audioPlayerMuted, into: &audioPlayerMuted)
+        load(.subtitleFontSize, into: &subtitleFontSize)
+        load(.subtitleFontName, into: &subtitleFontName)
+        load(.subtitleIsBold, into: &subtitleIsBold)
+        load(.subtitleIsItalic, into: &subtitleIsItalic)
+        load(.subtitleIsUnderline, into: &subtitleIsUnderline)
+        load(.subtitleColor, into: &subtitleColor)
     }
 }
 

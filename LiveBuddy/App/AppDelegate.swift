@@ -10,6 +10,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         NSApp.setActivationPolicy(.regular)
     }
 
+    /// SwiftUI only reopens a closed Settings window. This also brings back one that is minimized or behind other windows.
+    func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows: Bool) -> Bool {
+        guard let appState else { return true }
+        appState.openSettingsWindow()
+        return false
+    }
+
     func configure(with appState: AppState) {
         guard self.appState !== appState else { return }
         self.appState = appState

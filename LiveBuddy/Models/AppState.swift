@@ -15,18 +15,20 @@ final class AppState: ObservableObject {
     }
     @Published private(set) var captions: [CaptionLine] = []
     @Published private(set) var captionDraft = ""
+    @Published private(set) var interimText = ""
     @Published private(set) var isRunning = false
     @Published private(set) var statusMessage = "Ready"
     @Published private(set) var statusLevel: LiveStatusLevel = .stopped
     @Published private(set) var transcriptSessions: [TranscriptSession] = []
     @Published private(set) var logs: [LogEntry] = []
     @Published var showSetupSheet = false
+    @Published var settingsPage: NavigationItem? = .caption
     @Published private(set) var availableMicrophones: [AudioDevice] = []
     @Published private(set) var audioLevel: Float = 0.0
     
+    let permissions = PermissionsModel()
     var openWindowAction: OpenWindowAction?
 
-    
     private var propertyListenerBlock: AudioObjectPropertyListenerBlock?
 
     var isProviderConfigured: Bool {
@@ -40,6 +42,9 @@ final class AppState: ObservableObject {
     private var screenCapture: ScreenAudioCapture?
     private let audioPlayer = PCM16AudioPlayer()
     private var restartTask: Task<Void, Never>?
+    private var renewalTask: Task<Void, Never>?
+    private var sessionStartedAt = Date.distantPast
+    private var isReplacingSession = false
     private var currentSessionID: UUID?
     private var micChunkCount = 0
     private var screenChunkCount = 0
@@ -77,15 +82,47 @@ final class AppState: ObservableObject {
         
         NotificationCenter.default.post(name: .showCaptionWindow, object: nil)
         guard !isRunning else { return }
+        guard isTargetLanguageSupported else {
+            let language = TranslationLanguage.name(for: settings.targetLanguageCode)
+            updateStatus("\(settings.model.title) cannot translate to \(language). Choose another language or model.", level: .error, log: true)
+            return
+        }
+        guard await ensurePermissions() else {
+            updateStatus("Allow access in Settings > Permissions", level: .error, log: true)
+            settingsPage = .permissions
+            openSettingsWindow()
+            return
+        }
 
         captions.removeAll()
         captionDraft = ""
+        interimText = ""
         originalDraft = ""
         completedOriginalSentences.removeAll()
         resetAudioCounters()
         beginTranscriptSession()
         updateStatus("Connecting", level: .connecting, log: true)
 
+        do {
+            adopt(try await makeConnectedClient())
+            try await startCapture()
+            isRunning = true
+            updateStatus("Listening", level: .running, log: true)
+        } catch {
+            await stop()
+            updateStatus(error.localizedDescription, level: .error, log: true)
+        }
+    }
+
+    private func ensurePermissions() async -> Bool {
+        if settings.audioSource != .screen, permissions.microphoneUndecided {
+            await permissions.requestMicrophone()
+        }
+        permissions.refresh()
+        return permissions.isGranted(for: settings.audioSource)
+    }
+
+    private func makeConnectedClient() async throws -> GeminiLiveTranslateClient {
         let client = GeminiLiveTranslateClient(settings: settings)
         client.onInputTranscript = { [weak self] text, language in
             Task { @MainActor [weak self] in
@@ -106,22 +143,84 @@ final class AppState: ObservableObject {
                 self?.handleClientStatus(message)
             }
         }
+        client.onInterimTranscript = { [weak self] text in
+            Task { @MainActor [weak self] in
+                self?.interimText = text.trimmingCharacters(in: .whitespacesAndNewlines)
+            }
+        }
+        client.onGoAway = { [weak self, weak client] in
+            Task { @MainActor [weak self, weak client] in
+                guard let self, let client, client === self.client else { return }
+                await self.replaceSession(reason: "Gemini is ending this session")
+            }
+        }
+        client.onDisconnect = { [weak self, weak client] message in
+            Task { @MainActor [weak self, weak client] in
+                guard let self, let client, client === self.client else { return }
+                await self.handleDisconnect(message)
+            }
+        }
+        try await client.connect()
+        return client
+    }
 
+    private func adopt(_ client: GeminiLiveTranslateClient) {
+        self.client = client
+        sessionStartedAt = Date()
+        renewalTask?.cancel()
+        guard let interval = settings.model.renewalInterval else { return }
+        renewalTask = Task { [weak self] in
+            try? await Task.sleep(for: interval)
+            guard !Task.isCancelled else { return }
+            // Detached from this timer, which `adopt` cancels as soon as the new session is ready.
+            Task { await self?.replaceSession(reason: "The session time limit is near") }
+        }
+    }
+
+    /// Opens a new session while capture keeps running, then lets the old one finish its last utterance.
+    private func replaceSession(reason: String) async {
+        guard isRunning, !isReplacingSession else { return }
+        isReplacingSession = true
+        defer { isReplacingSession = false }
+        let runID = currentSessionID
+        let oldClient = client
+        appendLog("\(reason). Opening a new session", level: .info)
         do {
-            try await client.connect()
-            self.client = client
-            try await startCapture()
-            isRunning = true
-            updateStatus("Listening", level: .running, log: true)
+            let newClient = try await makeConnectedClient()
+            guard isRunning, currentSessionID == runID else {
+                newClient.close()
+                return
+            }
+            adopt(newClient)
+            Task { await oldClient?.finish() }
         } catch {
+            guard isRunning, currentSessionID == runID else { return }
+            guard oldClient?.isReady != true else {
+                appendLog("Cannot open a new session: \(error.localizedDescription)", level: .error)
+                return
+            }
             await stop()
             updateStatus(error.localizedDescription, level: .error, log: true)
+        }
+    }
+
+    /// A session that ends right after connecting is reported instead of being reopened in a loop.
+    private func handleDisconnect(_ message: String) async {
+        guard isRunning, !isReplacingSession else { return }
+        commitInterimText()
+        if Date().timeIntervalSince(sessionStartedAt) >= 10 {
+            await replaceSession(reason: "Gemini session ended: \(message)")
+        } else {
+            await stop()
+            updateStatus("Gemini session ended: \(message)", level: .error, log: true)
         }
     }
 
     func stop() async {
         restartTask?.cancel()
         restartTask = nil
+        renewalTask?.cancel()
+        renewalTask = nil
         microphoneCapture?.stop()
         microphoneCapture = nil
         await screenCapture?.stop()
@@ -174,15 +273,24 @@ final class AppState: ObservableObject {
 
     func openSettingsWindow() {
         NSApp.activate(ignoringOtherApps: true)
-        if let openWindowAction {
-            openWindowAction(id: "settings")
-            return
+        openWindowAction?(id: "settings")
+        guard let window = NSApp.windows.first(where: { $0.identifier?.rawValue.contains("settings") == true }) else { return }
+        if window.isMiniaturized { window.deminiaturize(nil) }
+        window.makeKeyAndOrderFront(nil)
+    }
+
+    var availableLanguages: [TranslationLanguage] {
+        TranslationLanguage.all.filter {
+            settings.model.supports(languageCode: $0.id) || $0.id == settings.targetLanguageCode
         }
-        for window in NSApp.windows where window.title == "Settings" || window.identifier?.rawValue.contains("settings") == true {
-            window.makeKeyAndOrderFront(nil)
-            return
-        }
-        NSApp.sendAction(Selector(("showSettingsWindow:")), to: nil, from: nil)
+    }
+
+    var isTargetLanguageSupported: Bool {
+        settings.model.supports(languageCode: settings.targetLanguageCode)
+    }
+
+    var outputLanguageName: String {
+        settings.model.translates ? TranslationLanguage.name(for: settings.targetLanguageCode) : "Transcription"
     }
 
     func verifyGeminiToken() async throws {
@@ -354,6 +462,7 @@ final class AppState: ObservableObject {
     private func appendCaption(_ text: String, language: String?, kind: CaptionKind) {
         let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty else { return }
+        interimText = ""
         var pending = captionDraft + (captionDraft.isEmpty ? "" : " ") + trimmed
         let sentences = completedSentences(from: pending)
         for sentence in sentences.completed {
@@ -375,14 +484,17 @@ final class AppState: ObservableObject {
         }
     }
 
+    /// Keeps text the server never finalized, split into sentences like finalized text.
+    private func commitInterimText() {
+        appendCaption(interimText, language: nil, kind: .output)
+    }
+
     var subtitleText: String {
         let committed = captions
             .filter { $0.kind == .output }
             .map(\.text)
-        if captionDraft.isEmpty {
-            return committed.joined(separator: "\n")
-        }
-        return (committed + [captionDraft]).joined(separator: "\n")
+        let live = [captionDraft, interimText].filter { !$0.isEmpty }.joined(separator: " ")
+        return (live.isEmpty ? committed : committed + [live]).joined(separator: "\n")
     }
 
     private func completedSentences(from text: String) -> (completed: [String], remainder: String) {
@@ -487,7 +599,7 @@ final class AppState: ObservableObject {
             id: UUID(),
             startedAt: Date(),
             endedAt: nil,
-            targetLanguage: TranslationLanguage.name(for: settings.targetLanguageCode),
+            targetLanguage: outputLanguageName,
             audioSource: settings.audioSource.title,
             lines: []
         )
@@ -500,12 +612,13 @@ final class AppState: ObservableObject {
               let index = transcriptSessions.firstIndex(where: { $0.id == sessionID }) else { return }
 
         // Flush any remaining drafts
+        commitInterimText()
         if !captionDraft.isEmpty {
             let original = !completedOriginalSentences.isEmpty ? completedOriginalSentences.joined(separator: " ") : originalDraft
             captions.append(CaptionLine(
                 text: captionDraft,
                 originalText: original.isEmpty ? nil : original,
-                languageCode: settings.targetLanguageCode,
+                languageCode: settings.model.translates ? settings.targetLanguageCode : nil,
                 kind: .output
             ))
             captionDraft = ""
