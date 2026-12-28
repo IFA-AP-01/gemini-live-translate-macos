@@ -96,7 +96,7 @@ struct CaptionView: View {
 
             StatusDot(level: appState.statusLevel)
 
-            Text(TranslationLanguage.name(for: appState.settings.targetLanguageCode))
+            Text(appState.outputLanguageName)
                 .font(.caption.weight(.semibold))
                 .foregroundStyle(.white.opacity(0.72))
                 .lineLimit(1)
@@ -122,6 +122,32 @@ struct CaptionView: View {
             .frame(width: 82)
             .help("Transparency")
 
+            if appState.settings.model.translates {
+                volumeControls
+            }
+        }
+        .padding(.horizontal, 8)
+        .padding(.vertical, 5)
+        .background(
+            Capsule()
+                .fill(.ultraThinMaterial)
+                .overlay(
+                    Capsule()
+                        .stroke(
+                            LinearGradient(
+                                colors: [.white.opacity(0.3), .clear],
+                                startPoint: .topLeading,
+                                endPoint: .bottomTrailing
+                            ),
+                            lineWidth: 0.5
+                        )
+                )
+                .shadow(color: .black.opacity(0.2), radius: 4, x: 0, y: 2)
+        )
+    }
+
+    private var volumeControls: some View {
+        HStack(spacing: 9) {
             Color.white.opacity(0.2)
                 .frame(width: 1, height: 12)
 
@@ -148,24 +174,6 @@ struct CaptionView: View {
             .frame(width: 60)
             .help("Volume")
         }
-        .padding(.horizontal, 8)
-        .padding(.vertical, 5)
-        .background(
-            Capsule()
-                .fill(.ultraThinMaterial)
-                .overlay(
-                    Capsule()
-                        .stroke(
-                            LinearGradient(
-                                colors: [.white.opacity(0.3), .clear],
-                                startPoint: .topLeading,
-                                endPoint: .bottomTrailing
-                            ),
-                            lineWidth: 0.5
-                        )
-                )
-                .shadow(color: .black.opacity(0.2), radius: 4, x: 0, y: 2)
-        )
     }
 
     private var closeButton: some View {

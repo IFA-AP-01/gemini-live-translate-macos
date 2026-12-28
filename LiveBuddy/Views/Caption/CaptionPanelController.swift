@@ -17,6 +17,9 @@ final class CaptionPanelController: NSObject, NSWindowDelegate {
             defer: false
         )
         super.init()
+        if let savedFrame {
+            panel.setFrame(savedFrame, display: false)
+        }
         panel.title = "Subtitle Screen"
         panel.minSize = NSSize(width: 420, height: 120)
         panel.level = .screenSaver

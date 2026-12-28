@@ -4,12 +4,19 @@ final class GeminiLiveTranslateClient: NSObject, URLSessionWebSocketDelegate {
     var onInputTranscript: (@Sendable (String, String?) -> Void)?
     var onOutputTranscript: (@Sendable (String, String?) -> Void)?
     var onAudioChunk: (@Sendable (Data) -> Void)?
+    var onInterimTranscript: (@Sendable (String) -> Void)?
     var onStatus: (@Sendable (String) -> Void)?
+    /// The server announced that it will close this session soon.
+    var onGoAway: (@Sendable () -> Void)?
+    /// The session ended without `close()` being called.
+    var onDisconnect: (@Sendable (String) -> Void)?
 
     private let settings: AppSettings
     private var webSocket: URLSessionWebSocketTask?
     private var openContinuation: CheckedContinuation<Void, Error>?
     private var isOpen = false
+    private(set) var isReady = false
+    private var isClosing = false
     private var receivedAudioChunks = 0
     private var lastReceiveStatusAt = Date.distantPast
     private lazy var session = URLSession(configuration: .default, delegate: self, delegateQueue: .main)
@@ -27,14 +34,22 @@ final class GeminiLiveTranslateClient: NSObject, URLSessionWebSocketDelegate {
 
         let task = session.webSocketTask(with: url)
         webSocket = task
-        try await waitForSocketOpen(task)
-        try await sendSetup()
-        try await waitForSetupComplete()
+        do {
+            try await waitForSocketOpen(task)
+            try await sendSetup()
+            try await waitForSetupComplete()
+        } catch {
+            let closeMessage = closeDescription(of: task)
+            close()
+            if let closeMessage { throw LiveTranslateError.socketClosed(closeMessage) }
+            throw error
+        }
+        isReady = true
         receiveLoop()
     }
 
     func sendAudio(_ data: Data) async {
-        guard !data.isEmpty else { return }
+        guard !data.isEmpty, isReady else { return }
         let message: [String: Any] = [
             "realtimeInput": [
                 "audio": [
@@ -50,34 +65,23 @@ final class GeminiLiveTranslateClient: NSObject, URLSessionWebSocketDelegate {
         }
     }
 
+    /// Lets the server finalize the current utterance before the session closes.
+    func finish() async {
+        try? await sendJSON(["realtimeInput": ["audioStreamEnd": true]])
+        try? await Task.sleep(for: .seconds(2))
+        close()
+    }
+
     func close() {
+        isClosing = true
+        isReady = false
         webSocket?.cancel(with: .goingAway, reason: nil)
         webSocket = nil
         session.invalidateAndCancel()
     }
 
     private func sendSetup() async throws {
-        let instruction = settings.userPrompt.trimmingCharacters(in: .whitespacesAndNewlines)
-        var setup: [String: Any] = [
-            "model": "models/gemini-3.5-live-translate-preview",
-            "generationConfig": [
-                "responseModalities": ["AUDIO"],
-                "translationConfig": [
-                    "targetLanguageCode": settings.targetLanguageCode,
-                    "echoTargetLanguage": settings.echoTargetLanguage
-                ]
-            ],
-            "inputAudioTranscription": [:],
-            "outputAudioTranscription": [:],
-            "contextWindowCompression": [
-                "triggerTokens": "8000",
-                "slidingWindow": ["targetTokens": "4000"]
-            ]
-        ]
-        if !instruction.isEmpty {
-            setup["systemInstruction"] = ["parts": [["text": instruction]]]
-        }
-        try await sendJSON(["setup": setup])
+        try await sendJSON(["setup": settings.model.setup(for: settings)])
     }
 
     private func waitForSocketOpen(_ task: URLSessionWebSocketTask) async throws {
@@ -102,13 +106,32 @@ final class GeminiLiveTranslateClient: NSObject, URLSessionWebSocketDelegate {
         reason: Data?
     ) {
         isOpen = false
-        let reasonText = reason.flatMap { String(data: $0, encoding: .utf8) }
-        let message = [String(describing: closeCode), reasonText]
-            .compactMap { $0 }
-            .joined(separator: ": ")
+        let message = Self.closeDescription(code: closeCode, reason: reason)
         openContinuation?.resume(throwing: LiveTranslateError.socketClosed(message))
         openContinuation = nil
-        onStatus?("Gemini socket closed: \(message)")
+        reportDisconnect(message)
+    }
+
+    func urlSession(_ session: URLSession, task: URLSessionTask, didCompleteWithError error: Error?) {
+        isOpen = false
+        openContinuation?.resume(throwing: error ?? LiveTranslateError.notConnected)
+        openContinuation = nil
+    }
+
+    private func reportDisconnect(_ message: String) {
+        guard isReady, !isClosing else { return }
+        isReady = false
+        onDisconnect?(message)
+    }
+
+    private func closeDescription(of task: URLSessionWebSocketTask) -> String? {
+        guard task.closeCode != .invalid else { return nil }
+        return Self.closeDescription(code: task.closeCode, reason: task.closeReason)
+    }
+
+    private static func closeDescription(code: URLSessionWebSocketTask.CloseCode, reason: Data?) -> String {
+        let text = reason.flatMap { String(data: $0, encoding: .utf8) } ?? ""
+        return text.isEmpty ? "code \(code.rawValue)" : "\(text) (code \(code.rawValue))"
     }
 
     private func sendJSON(_ object: [String: Any]) async throws {
@@ -146,7 +169,8 @@ final class GeminiLiveTranslateClient: NSObject, URLSessionWebSocketDelegate {
     }
 
     private func receiveLoop() {
-        webSocket?.receive { [weak self] result in
+        guard let task = webSocket else { return }
+        task.receive { [weak self] result in
             guard let self else { return }
             switch result {
             case .success(let message):
@@ -158,7 +182,7 @@ final class GeminiLiveTranslateClient: NSObject, URLSessionWebSocketDelegate {
                 }
                 self.receiveLoop()
             case .failure(let error):
-                self.onStatus?("Gemini disconnected: \(error.localizedDescription)")
+                self.reportDisconnect(self.closeDescription(of: task) ?? error.localizedDescription)
             }
         }
     }
@@ -186,11 +210,20 @@ final class GeminiLiveTranslateClient: NSObject, URLSessionWebSocketDelegate {
             onStatus?("Gemini error: \(message)")
             return
         }
+        if root["goAway"] != nil {
+            onGoAway?()
+        }
         guard let content = root["serverContent"] as? [String: Any] else { return }
+
+        if let interim = content["interimInputTranscription"] as? [String: Any],
+           let text = interim["text"] as? String {
+            onInterimTranscript?(text)
+        }
 
         if let input = content["inputTranscription"] as? [String: Any],
            let text = input["text"] as? String {
-            onInputTranscript?(text, input["languageCode"] as? String)
+            let onTranscript = settings.model.translates ? onInputTranscript : onOutputTranscript
+            onTranscript?(text, input["languageCode"] as? String)
         }
 
         if let output = content["outputTranscription"] as? [String: Any],
