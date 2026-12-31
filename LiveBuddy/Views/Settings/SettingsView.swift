@@ -108,7 +108,7 @@ struct SettingsView: View {
                     }
                     .buttonStyle(.borderedProminent)
                     .controlSize(.large)
-                    .disabled(appState.settings.apiKey.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+                    .disabled(!appState.isProviderConfigured)
                     .padding(.horizontal, 16)
                 }
             }
@@ -183,8 +183,20 @@ struct SettingsView: View {
                         .foregroundStyle(.secondary)
                 }
             }
+
+            if appState.settings.activeProvider == .tinyASR {
+                Section {
+                    LocalModelRows(store: appState.localModels)
+                } header: {
+                    Text("TinyASR")
+                } footer: {
+                    Text("Captions in the original language only. No translation and no spoken audio. Speech is recognized on this Mac.")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                }
+            }
             
-            if appState.settings.model.translates {
+            if appState.settings.translates {
                 Section("Translation Prompt") {
                     TextEditor(text: appState.binding(\.userPrompt))
                         .font(.body)
@@ -222,7 +234,7 @@ struct SettingsView: View {
                     }
                 }
                 
-                if appState.settings.model.translates {
+                if appState.settings.translates {
                     Picker("Translate to", selection: appState.binding(\.targetLanguageCode)) {
                         ForEach(appState.availableLanguages) { language in
                             Text("\(language.name) (\(language.id))").tag(language.id)
@@ -428,10 +440,15 @@ struct ProviderSetupSheet: View {
                 }
                 .pickerStyle(.menu)
                 
-                SecureField("API Key", text: appState.binding(\.apiKey))
+                switch appState.settings.activeProvider {
+                case .gemini:
+                    SecureField("API Key", text: appState.binding(\.apiKey))
+                case .tinyASR:
+                    LocalModelRows(store: appState.localModels)
+                }
             }
             .formStyle(.grouped)
-            .frame(height: 120)
+            .frame(height: appState.settings.activeProvider == .gemini ? 120 : 190)
             
             HStack {
                 Button("Cancel") {

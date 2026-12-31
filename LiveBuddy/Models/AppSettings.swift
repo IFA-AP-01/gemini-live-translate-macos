@@ -1,7 +1,7 @@
 import Foundation
 import AppKit
 
-enum AudioSource: String, CaseIterable, Codable, Identifiable {
+nonisolated enum AudioSource: String, CaseIterable, Codable, Identifiable {
     case screen
     case microphone
     case both
@@ -19,16 +19,18 @@ enum AudioSource: String, CaseIterable, Codable, Identifiable {
 
 enum AIProvider: String, CaseIterable, Codable, Identifiable {
     case gemini
-    
+    case tinyASR
+
     var id: String { rawValue }
     var title: String {
         switch self {
         case .gemini: return "Google Gemini"
+        case .tinyASR: return "TinyASR (on this Mac)"
         }
     }
 }
 
-struct TranslationLanguage: Identifiable, Hashable {
+nonisolated struct TranslationLanguage: Identifiable, Hashable, Sendable {
     let id: String
     let name: String
 }
@@ -216,6 +218,11 @@ struct AppSettings: Codable, Equatable {
         let code = Locale.current.language.languageCode?.identifier ?? "vi"
         return TranslationLanguage.all.contains(where: { $0.id == code }) ? code : "vi"
     }()
+    /// The language TinyASR listens for. It recognizes one language per session.
+    var localLanguageCode: String = {
+        let code = Locale.current.language.languageCode?.identifier ?? "en"
+        return LocalSpeechPack.pack(for: code) == nil ? "en" : code
+    }()
     var userPrompt = "Translate the incoming speech naturally. Keep names, code terms, and product names intact."
     var audioSource: AudioSource = .screen
     var selectedMicrophoneDeviceUID: String? = nil
@@ -235,11 +242,14 @@ struct AppSettings: Codable, Equatable {
     var subtitleIsUnderline: Bool = false
     var subtitleColor: SubtitleColor = .white
 
+    var translates: Bool { activeProvider == .gemini && model.translates }
+
     func requiresSessionRestart(comparedTo other: AppSettings) -> Bool {
         activeProvider != other.activeProvider
             || model != other.model
             || apiKey != other.apiKey
             || targetLanguageCode != other.targetLanguageCode
+            || localLanguageCode != other.localLanguageCode
             || userPrompt != other.userPrompt
             || audioSource != other.audioSource
             || echoTargetLanguage != other.echoTargetLanguage
@@ -259,6 +269,7 @@ extension AppSettings {
         load(.model, into: &model)
         load(.apiKey, into: &apiKey)
         load(.targetLanguageCode, into: &targetLanguageCode)
+        load(.localLanguageCode, into: &localLanguageCode)
         load(.userPrompt, into: &userPrompt)
         load(.audioSource, into: &audioSource)
         load(.selectedMicrophoneDeviceUID, into: &selectedMicrophoneDeviceUID)

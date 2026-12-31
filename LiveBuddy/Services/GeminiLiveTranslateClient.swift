@@ -1,6 +1,6 @@
 import Foundation
 
-final class GeminiLiveTranslateClient: NSObject, URLSessionWebSocketDelegate {
+final class GeminiLiveTranslateClient: NSObject, SpeechClient, URLSessionWebSocketDelegate {
     var onInputTranscript: (@Sendable (String, String?) -> Void)?
     var onOutputTranscript: (@Sendable (String, String?) -> Void)?
     var onAudioChunk: (@Sendable (Data) -> Void)?
@@ -48,7 +48,7 @@ final class GeminiLiveTranslateClient: NSObject, URLSessionWebSocketDelegate {
         receiveLoop()
     }
 
-    func sendAudio(_ data: Data) async {
+    func sendAudio(_ data: Data, source: AudioSource) async {
         guard !data.isEmpty, isReady else { return }
         let message: [String: Any] = [
             "realtimeInput": [

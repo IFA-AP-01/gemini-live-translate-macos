@@ -11,8 +11,8 @@ final class CaptionPanelController: NSObject, NSWindowDelegate {
             NSRect(x: $0.x, y: $0.y, width: $0.width, height: $0.height)
         }
         panel = NSPanel(
-            contentRect: savedFrame ?? NSRect(x: 240, y: 160, width: 600, height: 150),
-            styleMask: [.titled, .resizable, .nonactivatingPanel],
+            contentRect: savedFrame ?? NSRect(x: 240, y: 160, width: 600, height: 150 + CaptionView.controlsHeight),
+            styleMask: [.titled, .resizable, .nonactivatingPanel, .fullSizeContentView],
             backing: .buffered,
             defer: false
         )

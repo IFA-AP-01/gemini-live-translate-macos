@@ -31,7 +31,8 @@ final class ResizeOverlayView: NSView {
     }
 
     override func hitTest(_ point: NSPoint) -> NSView? {
-        edges(at: point).isEmpty ? nil : self
+        let local = convert(point, from: superview)
+        return bounds.contains(local) && !edges(at: local).isEmpty ? self : nil
     }
 
     override func mouseMoved(with event: NSEvent) {

@@ -20,6 +20,8 @@ jobs:
 
     steps:
     - uses: actions/checkout@v4
+    - name: Build TinyASR
+      run: scripts/build-tinyasr.sh
     - name: Build
       run: xcodebuild build -scheme LiveBuddy -destination 'platform=macOS' $SIGNING
     - name: Run tests

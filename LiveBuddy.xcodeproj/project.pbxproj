@@ -8,6 +8,7 @@
 
 /* Begin PBXBuildFile section */
 		6C5A00012FF0000000C37330 /* Sparkle in Frameworks */ = {isa = PBXBuildFile; productRef = 6C5A00022FF0000000C37330 /* Sparkle */; };
+		6C5A00052FF0000000C37330 /* TinyASR.xcframework in Frameworks */ = {isa = PBXBuildFile; fileRef = 6C5A00062FF0000000C37330 /* TinyASR.xcframework */; };
 /* End PBXBuildFile section */
 
 /* Begin PBXContainerItemProxy section */
@@ -32,6 +33,7 @@
 		6C7DB36A2FDA8F8C00C37330 /* LiveBuddyTests.xctest */ = {isa = PBXFileReference; explicitFileType = wrapper.cfbundle; includeInIndex = 0; path = LiveBuddyTests.xctest; sourceTree = BUILT_PRODUCTS_DIR; };
 		6C7DB3742FDA8F8C00C37330 /* LiveBuddyUITests.xctest */ = {isa = PBXFileReference; explicitFileType = wrapper.cfbundle; includeInIndex = 0; path = LiveBuddyUITests.xctest; sourceTree = BUILT_PRODUCTS_DIR; };
 		6C5A00042FF0000000C37330 /* LiveBuddy-Info.plist */ = {isa = PBXFileReference; lastKnownFileType = text.plist.xml; path = "LiveBuddy-Info.plist"; sourceTree = "<group>"; };
+		6C5A00062FF0000000C37330 /* TinyASR.xcframework */ = {isa = PBXFileReference; lastKnownFileType = wrapper.xcframework; name = TinyASR.xcframework; path = Vendor/TinyASR.xcframework; sourceTree = "<group>"; };
 /* End PBXFileReference section */
 
 /* Begin PBXFileSystemSynchronizedRootGroup section */
@@ -58,6 +60,7 @@
 			buildActionMask = 2147483647;
 			files = (
 				6C5A00012FF0000000C37330 /* Sparkle in Frameworks */,
+				6C5A00052FF0000000C37330 /* TinyASR.xcframework in Frameworks */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -82,6 +85,7 @@
 			isa = PBXGroup;
 			children = (
 				6C5A00042FF0000000C37330 /* LiveBuddy-Info.plist */,
+				6C5A00062FF0000000C37330 /* TinyASR.xcframework */,
 				6C7DB35D2FDA8F8B00C37330 /* LiveBuddy */,
 				6C7DB36D2FDA8F8C00C37330 /* LiveBuddyTests */,
 				6C7DB3772FDA8F8C00C37330 /* LiveBuddyUITests */,

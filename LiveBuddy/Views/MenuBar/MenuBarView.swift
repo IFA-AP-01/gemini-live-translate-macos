@@ -73,13 +73,22 @@ struct MenuBarView: View {
                         }
                     }
                     
-                    Picker("Model", selection: appState.binding(\.model)) {
-                        ForEach(GeminiModel.allCases) { model in
-                            Text(model.title).tag(model)
+                    switch appState.settings.activeProvider {
+                    case .gemini:
+                        Picker("Model", selection: appState.binding(\.model)) {
+                            ForEach(GeminiModel.allCases) { model in
+                                Text(model.title).tag(model)
+                            }
+                        }
+                    case .tinyASR:
+                        Picker("Spoken language", selection: appState.binding(\.localLanguageCode)) {
+                            ForEach(appState.availableLocalLanguages) { language in
+                                Text(language.name).tag(language.id)
+                            }
                         }
                     }
                     
-                    if appState.settings.model.translates {
+                    if appState.settings.translates {
                         Picker("Translate to", selection: appState.binding(\.targetLanguageCode)) {
                             ForEach(appState.availableLanguages) { language in
                                 Text(language.name).tag(language.id)
@@ -92,7 +101,7 @@ struct MenuBarView: View {
                 
                 Divider()
                 
-                if appState.settings.model.translates {
+                if appState.settings.translates {
                     volumeSection
                     
                     Divider()

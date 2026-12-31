@@ -27,17 +27,26 @@ final class AppState: ObservableObject {
     @Published private(set) var audioLevel: Float = 0.0
     
     let permissions = PermissionsModel()
+    let localModels: LocalModelStore
+    private var localModelsObserver: AnyCancellable?
     var openWindowAction: OpenWindowAction?
 
     private var propertyListenerBlock: AudioObjectPropertyListenerBlock?
 
     var isProviderConfigured: Bool {
-        !settings.apiKey.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+        switch settings.activeProvider {
+        case .gemini: !settings.apiKey.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+        case .tinyASR: localModels.isInstalled(languageCode: settings.localLanguageCode)
+        }
+    }
+
+    private var setupMessage: String {
+        settings.activeProvider == .gemini ? "Add API key in Settings" : "Download the speech model in Settings"
     }
 
     private let settingsURL: URL
     private let transcriptsURL: URL
-    private var client: GeminiLiveTranslateClient?
+    private var client: SpeechClient?
     private var microphoneCapture: MicrophoneCapture?
     private var screenCapture: ScreenAudioCapture?
     private let audioPlayer = PCM16AudioPlayer()
@@ -59,12 +68,14 @@ final class AppState: ObservableObject {
             .appendingPathComponent("LiveBuddy", isDirectory: true)
         settingsURL = support.appendingPathComponent("settings.json")
         transcriptsURL = support.appendingPathComponent("transcripts.json")
+        localModels = LocalModelStore(directory: support.appendingPathComponent("Models", isDirectory: true))
         if let data = try? Data(contentsOf: settingsURL),
            let decoded = try? JSONDecoder().decode(AppSettings.self, from: data) {
             settings = decoded
         } else {
             settings = AppSettings()
         }
+        localModelsObserver = localModels.objectWillChange.sink { [weak self] in self?.objectWillChange.send() }
         loadTranscriptSessions()
         appendLog("App ready", level: .info)
         updateAudioPlayerVolume()
@@ -74,7 +85,7 @@ final class AppState: ObservableObject {
 
     func start() async {
         guard isProviderConfigured else {
-            updateStatus("Add API key in Settings", level: .error, log: true)
+            updateStatus(setupMessage, level: .error, log: true)
             openSettingsWindow()
             showSetupSheet = true
             return
@@ -122,8 +133,19 @@ final class AppState: ObservableObject {
         return permissions.isGranted(for: settings.audioSource)
     }
 
-    private func makeConnectedClient() async throws -> GeminiLiveTranslateClient {
-        let client = GeminiLiveTranslateClient(settings: settings)
+    private func makeClient() throws -> SpeechClient {
+        switch settings.activeProvider {
+        case .gemini:
+            return GeminiLiveTranslateClient(settings: settings)
+        case .tinyASR:
+            let language = settings.localLanguageCode
+            guard let pack = LocalSpeechPack.pack(for: language) else { throw LocalModelError.notInstalled }
+            return TinyASRClient(modelURL: localModels.modelURL(for: pack), vadURL: localModels.vadURL, language: language)
+        }
+    }
+
+    private func makeConnectedClient() async throws -> SpeechClient {
+        let client = try makeClient()
         client.onInputTranscript = { [weak self] text, language in
             Task { @MainActor [weak self] in
                 self?.appendLog("Input\(language.map { " [\($0)]" } ?? ""): \(text)", level: .info)
@@ -164,11 +186,11 @@ final class AppState: ObservableObject {
         return client
     }
 
-    private func adopt(_ client: GeminiLiveTranslateClient) {
+    private func adopt(_ client: SpeechClient) {
         self.client = client
         sessionStartedAt = Date()
         renewalTask?.cancel()
-        guard let interval = settings.model.renewalInterval else { return }
+        guard settings.activeProvider == .gemini, let interval = settings.model.renewalInterval else { return }
         renewalTask = Task { [weak self] in
             try? await Task.sleep(for: interval)
             guard !Task.isCancelled else { return }
@@ -209,10 +231,10 @@ final class AppState: ObservableObject {
         guard isRunning, !isReplacingSession else { return }
         commitInterimText()
         if Date().timeIntervalSince(sessionStartedAt) >= 10 {
-            await replaceSession(reason: "Gemini session ended: \(message)")
+            await replaceSession(reason: "Session ended: \(message)")
         } else {
             await stop()
-            updateStatus("Gemini session ended: \(message)", level: .error, log: true)
+            updateStatus("Session ended: \(message)", level: .error, log: true)
         }
     }
 
@@ -285,12 +307,19 @@ final class AppState: ObservableObject {
         }
     }
 
+    /// Languages whose speech model is on this Mac, plus the selected one.
+    var availableLocalLanguages: [TranslationLanguage] {
+        LocalSpeechPack.languages.filter {
+            localModels.isInstalled(languageCode: $0.id) || $0.id == settings.localLanguageCode
+        }
+    }
+
     var isTargetLanguageSupported: Bool {
-        settings.model.supports(languageCode: settings.targetLanguageCode)
+        !settings.translates || settings.model.supports(languageCode: settings.targetLanguageCode)
     }
 
     var outputLanguageName: String {
-        settings.model.translates ? TranslationLanguage.name(for: settings.targetLanguageCode) : "Transcription"
+        settings.translates ? TranslationLanguage.name(for: settings.targetLanguageCode) : "Transcription"
     }
 
     func verifyGeminiToken() async throws {
@@ -395,7 +424,7 @@ final class AppState: ObservableObject {
                 self.recordAudioChunk(source: source, level: level)
                 let client = self.client
                 Task {
-                    await client?.sendAudio(data)
+                    await client?.sendAudio(data, source: source)
                 }
             }
         }
@@ -494,7 +523,9 @@ final class AppState: ObservableObject {
             .filter { $0.kind == .output }
             .map(\.text)
         let live = [captionDraft, interimText].filter { !$0.isEmpty }.joined(separator: " ")
-        return (live.isEmpty ? committed : committed + [live]).joined(separator: "\n")
+        // Split like finished text, so nothing moves to another line when a sentence is finalized.
+        let sentences = completedSentences(from: live)
+        return (committed + sentences.completed + [sentences.remainder]).filter { !$0.isEmpty }.joined(separator: "\n")
     }
 
     private func completedSentences(from text: String) -> (completed: [String], remainder: String) {
@@ -554,8 +585,14 @@ final class AppState: ObservableObject {
         restartTask?.cancel()
         restartTask = Task { [weak self] in
             try? await Task.sleep(for: .milliseconds(350))
-            await self?.stop()
-            await self?.start()
+            guard let self else { return }
+            await self.stop()
+            // The provider was just changed next to its own setup controls, so no setup window is opened here.
+            guard self.isProviderConfigured else {
+                self.updateStatus(self.setupMessage, level: .error, log: true)
+                return
+            }
+            await self.start()
         }
     }
 
@@ -618,7 +655,7 @@ final class AppState: ObservableObject {
             captions.append(CaptionLine(
                 text: captionDraft,
                 originalText: original.isEmpty ? nil : original,
-                languageCode: settings.model.translates ? settings.targetLanguageCode : nil,
+                languageCode: settings.translates ? settings.targetLanguageCode : nil,
                 kind: .output
             ))
             captionDraft = ""

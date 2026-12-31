@@ -23,6 +23,9 @@ import it there with `-f FILE`, then delete the file. Never commit it.
 
    Never commit the `.p8` file. To use another saved profile, set `NOTARY_PROFILE`.
 
+4. Build TinyASR for Apple silicon and Intel: `rustup target add x86_64-apple-darwin`, then `scripts/build-tinyasr.sh`.
+   Run the script again whenever its `COMMIT` changes.
+
 ## Each release
 
 1. Raise `MARKETING_VERSION`, and **always raise `CURRENT_PROJECT_VERSION`**: Sparkle compares the build number.
